@@ -1,0 +1,1368 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Impuesto de Miel 3D - Edición Dopamina</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Fredoka', sans-serif;
+            user-select: none;
+            overflow: hidden;
+            background-color: #050a08;
+            margin: 0;
+            padding: 0;
+        }
+        
+        #game-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+            cursor: crosshair;
+        }
+
+        /* UI Overlays */
+        .ui-layer { z-index: 10; position: relative; pointer-events: none; }
+        .interactive-panel { pointer-events: auto; }
+
+        .tired-overlay {
+            box-shadow: inset 0 0 150px rgba(220, 38, 38, 0.9);
+            cursor: not-allowed !important;
+            transition: box-shadow 0.3s;
+        }
+
+        /* Animaciones Dopamínicas */
+        @keyframes popOut {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.3) rotate(-5deg); color: #fbbf24; }
+            100% { transform: scale(1) rotate(0deg); }
+        }
+        .pop-anim { animation: popOut 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+
+        @keyframes floatUp {
+            0% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; }
+            100% { transform: translateY(-80px) scale(1.5) rotate(15deg); opacity: 0; }
+        }
+        .damage-text {
+            position: absolute;
+            animation: floatUp 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+            pointer-events: none;
+            font-weight: 800;
+            text-shadow: 2px 3px 0px rgba(0,0,0,0.9), 0px 0px 10px rgba(251,191,36,0.5);
+            z-index: 20;
+            transform-origin: center;
+        }
+        
+        @keyframes eventAlert {
+            0% { transform: translate(-50%, -50%) scale(0.5); opacity: 0; }
+            20% { transform: translate(-50%, -50%) scale(1.2); opacity: 1; }
+            30% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+            80% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(1.5); opacity: 0; }
+        }
+        .event-text {
+            position: absolute;
+            top: 30%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            animation: eventAlert 2.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+            pointer-events: none;
+            font-weight: 900;
+            text-shadow: 0 5px 15px rgba(0,0,0,0.9);
+            z-index: 30;
+            text-align: center;
+        }
+
+        @keyframes shake {
+            0% { transform: translate(0, 0) rotate(0deg); }
+            25% { transform: translate(5px, 5px) rotate(1deg); }
+            50% { transform: translate(-5px, -3px) rotate(-1deg); }
+            75% { transform: translate(3px, -5px) rotate(0deg); }
+            100% { transform: translate(0, 0) rotate(0deg); }
+        }
+        .screen-shake { animation: shake 0.2s cubic-bezier(.36,.07,.19,.97) both; }
+        .boss-shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) infinite; }
+
+        @keyframes pulseAlert {
+            0%, 100% { border-color: #ef4444; box-shadow: 0 0 15px rgba(239, 68, 68, 0.6); }
+            50% { border-color: #f87171; box-shadow: 0 0 40px rgba(239, 68, 68, 1); }
+        }
+        .urgent-bill { animation: pulseAlert 0.5s infinite; }
+
+        .combo-text {
+            background: linear-gradient(to right, #fbbf24, #f59e0b, #ef4444);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0px 2px 2px rgba(0,0,0,0.8));
+        }
+
+        /* Transiciones de Plegado */
+        .panel-collapsed {
+            max-height: 56px !important;
+            overflow: hidden !important;
+        }
+
+        /* Scrollbar estilizado */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.4); border-radius: 4px; }
+        ::-webkit-scrollbar-thumb { background: #10b981; border-radius: 4px; border: 1px solid #064e3b; }
+        ::-webkit-scrollbar-thumb:hover { background: #34d399; }
+    </style>
+</head>
+<body class="text-white">
+
+    <!-- CANVAS 3D de Three.js -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- REPRODUCTOR DE MÚSICA OCULTO (API de YouTube) -->
+    <div class="absolute w-10 h-10 opacity-0 pointer-events-none -z-10 overflow-hidden">
+        <div id="youtube-player"></div>
+    </div>
+
+    <!-- INTERFAZ HTML SUPERPUESTA -->
+    <div id="ui-container" class="ui-layer flex flex-col md:flex-row h-screen w-screen justify-between p-4 gap-4">
+        
+        <!-- PANEL IZQUIERDO: Estadísticas, Resistencia y Cuota -->
+        <div id="left-panel" class="interactive-panel w-full md:w-80 h-auto md:h-full bg-emerald-950/85 backdrop-blur-md border-2 border-emerald-500/30 rounded-2xl p-4 flex flex-col shadow-[0_0_30px_rgba(4,120,87,0.3)] transition-all duration-300">
+            
+            <div class="flex items-center justify-between border-b-2 border-emerald-800/80 pb-3 mb-3">
+                <h1 class="text-2xl font-black text-amber-400 drop-shadow-md flex items-center gap-2">
+                    🍯 <span>MIEL 3D</span>
+                </h1>
+                <div class="flex items-center gap-1">
+                    <button id="sound-btn" class="bg-emerald-900 hover:bg-emerald-800 text-amber-300 px-2.5 py-1 rounded-lg text-xs font-bold transition active:scale-95 shadow-md">
+                        🔊 ON
+                    </button>
+                    <button id="toggle-left-btn" class="bg-emerald-900/80 hover:bg-emerald-800 text-emerald-300 px-2.5 py-1 rounded-lg text-xs font-bold transition active:scale-95">
+                        📐 Plegar
+                    </button>
+                </div>
+            </div>
+
+            <div id="left-panel-content" class="flex flex-col flex-1 overflow-y-auto">
+                <!-- Miel y Combo -->
+                <div class="bg-gradient-to-br from-emerald-900/60 to-black/60 rounded-xl p-4 border border-emerald-600/30 text-center relative overflow-hidden mb-3">
+                    <div class="text-xs text-emerald-300 font-bold uppercase tracking-wider mb-1">Miel Recolectada</div>
+                    <div id="honey-display" class="text-5xl font-black text-amber-300 drop-shadow-[0_2px_2px_rgba(0,0,0,0.8)]">0</div>
+                    
+                    <!-- Medidor de Combo -->
+                    <div class="mt-3 bg-black/50 rounded-lg p-2 border border-amber-500/30">
+                        <div class="flex justify-between items-center text-xs font-bold mb-1">
+                            <span class="text-amber-200">🔥 COMBO</span>
+                            <span id="combo-display" class="combo-text text-sm">x1.0</span>
+                        </div>
+                        <div class="w-full bg-gray-900 rounded-full h-2">
+                            <div id="combo-bar" class="bg-gradient-to-r from-amber-400 to-red-500 h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Barra de Resistencia -->
+                <div class="bg-black/40 rounded-xl p-3 border border-sky-900/50 mb-3">
+                    <div class="flex justify-between text-xs mb-1 font-bold text-sky-200">
+                        <span>⚡ Energía</span>
+                        <span id="stamina-text">100/100</span>
+                    </div>
+                    <div class="w-full bg-gray-900 rounded-full h-4 overflow-hidden border border-sky-800 p-0.5">
+                        <div id="stamina-bar" class="bg-gradient-to-r from-cyan-400 to-blue-600 h-full rounded-full transition-all duration-75 shadow-[0_0_10px_rgba(56,189,248,0.5)]" style="width: 100%"></div>
+                    </div>
+                    <p id="tired-warning" class="text-xs text-red-400 mt-2 text-center font-bold hidden animate-pulse">
+                        ⚠️ MANO AGOTADA ⚠️
+                    </p>
+                </div>
+
+                <!-- Botón del Búho (Apuestas) -->
+                <button id="open-owl-btn" class="mb-3 bg-gradient-to-r from-purple-900 to-indigo-900 border border-purple-500/50 hover:border-purple-400 text-purple-200 font-bold py-2 px-4 rounded-xl shadow-lg hover:shadow-purple-500/20 transition-all flex items-center justify-center gap-2 group active:scale-95">
+                    <span class="text-xl group-hover:scale-125 transition-transform">🦉</span> 
+                    <span>El Búho Apostador</span>
+                </button>
+
+                <!-- La Cuota -->
+                <div id="bill-container" class="bg-black/60 border-2 border-red-900/80 rounded-xl p-3 flex flex-col mt-auto relative overflow-hidden transition-all duration-300">
+                    <div class="absolute top-0 left-0 w-full h-1.5 bg-gray-900">
+                        <div id="bill-progress" class="h-full bg-red-500 transition-all duration-1000 shadow-[0_0_10px_rgba(239,68,68,0.8)]" style="width: 100%"></div>
+                    </div>
+                    
+                    <div class="flex justify-between items-end mb-2 mt-1">
+                        <div>
+                            <div class="text-[10px] text-red-300 font-bold uppercase tracking-wider">Deuda Real</div>
+                            <h2 class="text-base font-black text-red-400">👑 Cuota Nv.<span id="quota-level-display">1</span></h2>
+                        </div>
+                        <span id="bill-timer" class="text-2xl font-black text-amber-400 drop-shadow-md">3:00</span>
+                    </div>
+                    
+                    <div class="flex justify-between items-center bg-red-950/40 p-2 rounded-lg border border-red-900/50 mb-2">
+                        <span class="text-xs font-bold text-red-200">A pagar:</span>
+                        <span id="bill-cost" class="text-lg font-black text-amber-300">50 🍯</span>
+                    </div>
+
+                    <button id="pay-bill-btn" class="w-full bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-black font-black py-2.5 px-4 rounded-xl shadow-[0_4px_0_#92400e] active:shadow-[0_0px_0_#92400e] active:translate-y-1 transition-all disabled:opacity-30 disabled:cursor-not-allowed disabled:transform-none">
+                        PAGAR CUOTA
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- PANEL CENTRAL INFORMATIVO Y CONTROL DE MÚSICA -->
+        <div class="flex-1 flex flex-col items-center gap-2 pt-2">
+            <div class="bg-black/60 backdrop-blur-md px-6 py-2 rounded-full border border-white/10 flex gap-6 text-sm font-bold shadow-lg">
+                <span class="text-emerald-300">🐻 Osos en Bosque: <span id="bears-count" class="text-white">0/0</span></span>
+                <span class="text-amber-300">💥 Daño: <span id="damage-display" class="text-white">1</span></span>
+            </div>
+
+            <!-- Vida del Jefe (Oculta por defecto) -->
+            <div id="boss-ui" class="hidden interactive-panel bg-red-950/80 backdrop-blur-md px-4 py-2 rounded-xl border-2 border-red-500/50 w-80 text-center shadow-[0_0_20px_rgba(220,38,38,0.4)] mt-2">
+                <div class="text-red-300 font-black uppercase text-sm mb-1 animate-pulse">👹 EL RECAUDADOR</div>
+                <div class="w-full bg-black rounded-full h-4 overflow-hidden border border-red-900">
+                    <div id="boss-hp-bar" class="bg-gradient-to-r from-red-600 to-red-400 h-full transition-all duration-100" style="width: 100%"></div>
+                </div>
+            </div>
+
+            <!-- Controles del reproductor de música -->
+            <div class="interactive-panel bg-black/60 backdrop-blur-md px-4 py-1.5 rounded-xl border border-amber-500/30 flex items-center gap-3 text-xs font-bold shadow-md mt-auto mb-4">
+                <span class="text-amber-300 flex items-center gap-1">🎵 <span id="song-title">Esperando interacción...</span></span>
+                <button id="music-toggle-btn" class="bg-amber-500/20 hover:bg-amber-500/40 text-amber-200 px-2 py-0.5 rounded border border-amber-500/40 transition">▶️</button>
+                <button id="music-next-btn" class="bg-emerald-500/20 hover:bg-emerald-500/40 text-emerald-200 px-2 py-0.5 rounded border border-emerald-500/40 transition">⏭️ Siguiente</button>
+            </div>
+        </div>
+
+        <!-- PANEL DERECHO: Mejoras -->
+        <div id="right-panel" class="interactive-panel w-full md:w-80 h-auto md:h-full bg-emerald-950/85 backdrop-blur-md border-2 border-emerald-500/30 rounded-2xl p-4 flex flex-col shadow-[0_0_30px_rgba(4,120,87,0.3)] transition-all duration-300">
+            <div class="flex items-center justify-between border-b-2 border-emerald-800/80 pb-3 mb-3">
+                <h2 class="text-xl font-black text-amber-400 flex items-center gap-2">
+                    🛠️ <span>MEJORAS</span>
+                </h2>
+                <button id="toggle-right-btn" class="bg-emerald-900/80 hover:bg-emerald-800 text-emerald-300 px-2.5 py-1 rounded-lg text-xs font-bold transition active:scale-95">
+                    📐 Plegar
+                </button>
+            </div>
+            <div id="upgrades-container" class="flex flex-col gap-2 overflow-y-auto pr-1 flex-1">
+                <!-- Se llenan por JS -->
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL DEL BÚHO -->
+    <div id="owl-modal" class="interactive-panel fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center opacity-0 transition-opacity duration-300">
+        <div class="bg-gradient-to-b from-purple-950 to-indigo-950 p-8 rounded-3xl border-4 border-purple-500 shadow-[0_0_50px_rgba(168,85,247,0.4)] max-w-sm w-full text-center transform scale-90 transition-transform duration-300" id="owl-modal-content">
+            <div class="text-6xl mb-4 animate-bounce">🦉</div>
+            <h2 class="text-2xl font-black text-purple-300 mb-2">DOBLE O NADA</h2>
+            <p class="text-sm text-purple-200/80 mb-6 font-medium">El búho te ofrece apostar tu miel. 50% de probabilidad de duplicar la apuesta, 50% de perderla. ¿Te atreves?</p>
+            
+            <div class="flex flex-col gap-3 mb-6">
+                <button onclick="gamble(0.25)" class="bg-purple-800 hover:bg-purple-700 text-white font-bold py-3 px-4 rounded-xl border-b-4 border-purple-900 active:border-b-0 active:translate-y-1 transition-all">Apostar 25% (<span id="bet-25">0</span> 🍯)</button>
+                <button onclick="gamble(0.50)" class="bg-indigo-800 hover:bg-indigo-700 text-white font-bold py-3 px-4 rounded-xl border-b-4 border-indigo-900 active:border-b-0 active:translate-y-1 transition-all">Apostar 50% (<span id="bet-50">0</span> 🍯)</button>
+                <button onclick="gamble(1.00)" class="bg-red-800 hover:bg-red-700 text-white font-bold py-3 px-4 rounded-xl border-b-4 border-red-900 active:border-b-0 active:translate-y-1 transition-all text-xl">¡ALL IN! (<span id="bet-100">0</span> 🍯)</button>
+            </div>
+            
+            <button id="close-owl-btn" class="text-purple-400 hover:text-white font-bold text-sm underline">Volver al bosque</button>
+        </div>
+    </div>
+
+    <!-- OVERLAYS TEMPORALES (Textos de daño y Eventos) -->
+    <div id="overlay-container" class="absolute inset-0 z-20 pointer-events-none overflow-hidden"></div>
+
+    <script>
+        // --- 1. CONFIGURACIÓN Y ESTADO ---
+        const state = {
+            honey: 0,
+            honeyMult: 1.0, // Multiplicador de evento
+            
+            // Energía (Balanceada para agotarse más rápido)
+            stamina: 100,
+            maxStamina: 100,
+            staminaRegen: 15, // Era 20
+            clickCost: 15,    // Era 10
+            isTired: false,
+            
+            // Combate y Combo
+            clickDamage: 1,
+            critChance: 0.05,
+            critMult: 2.5,
+            combo: 0,
+            comboTimer: 0,
+            
+            // Cuota
+            billCost: 50,
+            billTimerMax: 180,
+            billTimer: 180,
+            billLevel: 1,
+            
+            // Osos y Spawns
+            bears: [],
+            maxBears: 8,
+            spawnRateMult: 1.0,
+            lastSpawnTime: 0,
+            
+            // Eventos y Jefe
+            bossActive: false,
+            boss: null,
+
+            // Mejoras
+            upgrades: {
+                damage: { id: 'damage', name: "Mazo Divino", desc: "+2 Daño base", cost: 25, level: 1, costMult: 1.7, icon: "🔨" },
+                crit: { id: 'crit', name: "Golpe Certero", desc: "+5% Prob. Crítico", cost: 50, level: 0, costMult: 1.8, icon: "🎯" },
+                staminaMax: { id: 'staminaMax', name: "Pulmones 3D", desc: "+30 Energía Max", cost: 40, level: 1, costMult: 1.5, icon: "🫁" },
+                staminaRegen: { id: 'staminaRegen', name: "Adrenalina", desc: "+15 Recarga Energía/s", cost: 60, level: 1, costMult: 1.6, icon: "⚡" },
+                staminaEfficiency: { id: 'staminaEfficiency', name: "Maestría", desc: "-1 Coste de golpe", cost: 100, level: 0, costMult: 2.2, icon: "🪶" },
+                comboKeep: { id: 'comboKeep', name: "Flujo Dopamínico", desc: "+0.5s tiempo retención combo", cost: 150, level: 0, costMult: 1.9, icon: "🔥" },
+                spawnRate: { id: 'spawnRate', name: "Miel Falsa", desc: "Aparecen más rápido", cost: 80, level: 1, costMult: 1.8, icon: "🍯" },
+                maxBears: { id: 'maxBears', name: "Bosque Abierto", desc: "+2 Osos simultáneos", cost: 120, level: 0, costMult: 2.5, icon: "🌲" }
+            }
+        };
+
+        // Catalogo ampliado de osos
+        const bearCatalog = [
+            { id: 'normal', name: 'Pardo', color: 0x8B4513, hp: 3, reward: 10, speed: 4, scale: 1, quota: 1 },
+            { id: 'fast', name: 'Veloz', color: 0xD2691E, hp: 2, reward: 20, speed: 9, scale: 0.8, quota: 1, hasBandana: true },
+            { id: 'lazy', name: 'Robusto', color: 0x222222, hp: 15, reward: 50, speed: 2, scale: 1.3, quota: 2, isPanda: true },
+            { id: 'rich', name: 'Dorado', color: 0xFFD700, hp: 8, reward: 200, speed: 7, scale: 1, quota: 2, isShiny: true },
+            { id: 'armor', name: 'Blindado', color: 0x708090, hp: 40, reward: 300, speed: 3, scale: 1.4, quota: 3, hasHelmet: true },
+            { id: 'ninja', name: 'Ninja', color: 0x111111, hp: 12, reward: 400, speed: 12, scale: 0.9, quota: 3, isNinja: true },
+            { id: 'ghost', name: 'Fantasma', color: 0xE0FFFF, hp: 20, reward: 600, speed: 6, scale: 1.1, quota: 4, opacity: 0.5 },
+            { id: 'fire', name: 'Fuego', color: 0xFF4500, hp: 30, reward: 800, speed: 8, scale: 1.2, quota: 4, hasFire: true },
+            { id: 'ice', name: 'Hielo', color: 0x00FFFF, hp: 80, reward: 1200, speed: 1.5, scale: 1.5, quota: 5, isIce: true },
+            { id: 'alien', name: 'Alien', color: 0x32CD32, hp: 45, reward: 1500, speed: 10, scale: 0.9, quota: 5, zigzag: true, isAlien: true },
+            { id: 'wizard', name: 'Mago', color: 0x8A2BE2, hp: 60, reward: 2500, speed: 4, scale: 1, quota: 6, teleport: true, hasHat: true },
+            { id: 'cyborg', name: 'Ciborg', color: 0xA9A9A9, hp: 150, reward: 5000, speed: 8, scale: 1.3, quota: 7, isCyborg: true },
+            { id: 'demon', name: 'Demonio', color: 0x8B0000, hp: 300, reward: 10000, speed: 11, scale: 1.6, quota: 8, hasHorns: true },
+            { id: 'angel', name: 'Ángel', color: 0xFFF8DC, hp: 50, reward: 20000, speed: 15, scale: 1.1, quota: 9, hasWings: true },
+            { id: 'titan', name: 'TITÁN REY', color: 0xDAA520, hp: 1000, reward: 50000, speed: 2, scale: 2.2, quota: 10, hasCrown: true }
+        ];
+
+        // --- 2. MOTOR DE SONIDOS DIVERTIOS DE MIEL Y POP ---
+        class AudioEngine {
+            constructor() { this.ctx = null; this.enabled = true; }
+            init() { if(!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)(); }
+            
+            playHoneyPop() {
+                if(!this.enabled || !this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(300 + Math.random()*200, now);
+                    osc.frequency.exponentialRampToValueAtTime(80, now + 0.12);
+                    gain.gain.setValueAtTime(0.3, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+                    osc.connect(gain); gain.connect(this.ctx.destination);
+                    osc.start(now); osc.stop(now + 0.12);
+                } catch(e){}
+            }
+
+            playHoneySplat() {
+                if(!this.enabled || !this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const bufferSize = this.ctx.sampleRate * 0.15;
+                    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                    const data = buffer.getChannelData(0);
+                    for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+                    const noise = this.ctx.createBufferSource();
+                    noise.buffer = buffer;
+                    const filter = this.ctx.createBiquadFilter();
+                    filter.type = 'bandpass';
+                    filter.frequency.setValueAtTime(800 + state.combo * 40, now);
+                    filter.Q.setValueAtTime(3, now);
+                    const gain = this.ctx.createGain();
+                    gain.gain.setValueAtTime(0.25, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+                    noise.connect(filter); filter.connect(gain); gain.connect(this.ctx.destination);
+                    noise.start(now);
+                } catch(e){}
+            }
+
+            playHit() { this.playHoneyPop(); }
+            playCrit() {
+                this.playHoneySplat();
+                setTimeout(() => this.playHoneyPop(), 50);
+            }
+            playMiss() {
+                if(!this.enabled || !this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(120, now);
+                    osc.frequency.linearRampToValueAtTime(60, now + 0.2);
+                    gain.gain.setValueAtTime(0.2, now);
+                    gain.gain.linearRampToValueAtTime(0.01, now + 0.2);
+                    osc.connect(gain); gain.connect(this.ctx.destination);
+                    osc.start(now); osc.stop(now + 0.2);
+                } catch(e){}
+            }
+            playCoin() { this.playHoneySplat(); }
+            playLevelUp() {
+                if(!this.enabled || !this.ctx) return;
+                [261, 329, 392, 523].forEach((freq, i) => {
+                    setTimeout(() => {
+                        try {
+                            const now = this.ctx.currentTime;
+                            const osc = this.ctx.createOscillator();
+                            const gain = this.ctx.createGain();
+                            osc.type = 'sine';
+                            osc.frequency.setValueAtTime(freq, now);
+                            gain.gain.setValueAtTime(0.2, now);
+                            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+                            osc.connect(gain); gain.connect(this.ctx.destination);
+                            osc.start(now); osc.stop(now + 0.2);
+                        } catch(e){}
+                    }, i * 70);
+                });
+            }
+            playBossAlarm() {
+                if(!this.enabled || !this.ctx) return;
+                for(let i=0; i<3; i++) {
+                    setTimeout(() => {
+                        try {
+                            const now = this.ctx.currentTime;
+                            const osc = this.ctx.createOscillator();
+                            const gain = this.ctx.createGain();
+                            osc.type = 'sawtooth';
+                            osc.frequency.setValueAtTime(150, now);
+                            osc.frequency.linearRampToValueAtTime(250, now + 0.4);
+                            gain.gain.setValueAtTime(0.3, now);
+                            gain.gain.linearRampToValueAtTime(0.01, now + 0.8);
+                            osc.connect(gain); gain.connect(this.ctx.destination);
+                            osc.start(now); osc.stop(now + 0.8);
+                        } catch(e){}
+                    }, i * 800);
+                }
+            }
+            playGamble(win) {
+                if(win) this.playLevelUp();
+                else this.playMiss();
+            }
+        }
+        const sfx = new AudioEngine();
+
+        // --- SISTEMA DE PARTÍCULAS DE EXPLOSIÓN DE MIEL 3D ---
+        const activeHoneyDrops = [];
+        const dropGeo = new THREE.SphereGeometry(0.4, 8, 8);
+        const dropMat = new THREE.MeshStandardMaterial({ 
+            color: 0xffb700, 
+            roughness: 0.1, 
+            metalness: 0.3,
+            emissive: 0x664400,
+            transparent: true,
+            opacity: 0.9
+        });
+
+        function createHoneyExplosion(position, sizeScale, extraDrops = false) {
+            const numDrops = Math.floor((extraDrops ? 50 : 10) * sizeScale);
+            for(let i = 0; i < numDrops; i++) {
+                const mesh = new THREE.Mesh(dropGeo, dropMat);
+                mesh.position.copy(position);
+                mesh.position.y += 2;
+                
+                const force = extraDrops ? 25 : 15;
+                const vx = (Math.random() - 0.5) * force;
+                const vy = Math.random() * force + 10;
+                const vz = (Math.random() - 0.5) * force;
+                
+                const scale = Math.random() * 0.8 + 0.4;
+                mesh.scale.set(scale, scale, scale);
+
+                scene.add(mesh);
+                activeHoneyDrops.push({ mesh, vx, vy, vz, life: extraDrops ? 2.0 : 1.0 });
+            }
+        }
+
+        // --- INTEGRACIÓN REPRODUCTOR DE MÚSICA DE YOUTUBE ---
+        const playlist = [
+            '2b8TKhIz_ZY',
+            'RAdSYOMhKh4',
+            'SfHogZmt1SI',
+            'mgGg9eG8ZEY'
+        ];
+        let currentSongIndex = 0;
+        let ytPlayer = null;
+        let isMusicPlaying = false;
+
+        const tag = document.createElement('script');
+        tag.src = "https://www.youtube.com/iframe_api";
+        const firstScriptTag = document.getElementsByTagName('script')[0];
+        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+        window.onYouTubeIframeAPIReady = function() {
+            ytPlayer = new YT.Player('youtube-player', {
+                height: '10',
+                width: '10',
+                videoId: playlist[currentSongIndex],
+                playerVars: { 'autoplay': 0, 'controls': 0, 'disablekb': 1, 'playsinline': 1 },
+                events: { 'onReady': onPlayerReady, 'onStateChange': onPlayerStateChange }
+            });
+        };
+
+        function onPlayerReady(event) {
+            event.target.setVolume(15);
+            updateSongTitle();
+        }
+
+        function onPlayerStateChange(event) {
+            const btn = document.getElementById('music-toggle-btn');
+            if (event.data === YT.PlayerState.ENDED) {
+                nextSong();
+            } else if (event.data === YT.PlayerState.PLAYING) {
+                isMusicPlaying = true;
+                btn.textContent = '⏸️';
+                updateSongTitle();
+            } else if (event.data === YT.PlayerState.PAUSED) {
+                isMusicPlaying = false;
+                btn.textContent = '▶️';
+            }
+        }
+
+        function updateSongTitle() {
+            const songTitleEl = document.getElementById('song-title');
+            if (ytPlayer && ytPlayer.getVideoData) {
+                const title = ytPlayer.getVideoData().title;
+                songTitleEl.textContent = title ? title.substring(0, 25) + '...' : `Reproduciendo pista #${currentSongIndex + 1}`;
+            } else {
+                songTitleEl.textContent = `Pista #${currentSongIndex + 1}`;
+            }
+        }
+
+        document.getElementById('music-toggle-btn').addEventListener('click', () => {
+            if (!ytPlayer || typeof ytPlayer.getPlayerState !== 'function') return;
+            const state = ytPlayer.getPlayerState();
+            if (state === YT.PlayerState.PLAYING || state === YT.PlayerState.BUFFERING) ytPlayer.pauseVideo();
+            else { ytPlayer.playVideo(); userHasInteracted = true; }
+        });
+
+        let userHasInteracted = false;
+        function tryPlayMusic() {
+            if (!userHasInteracted && ytPlayer && typeof ytPlayer.playVideo === 'function') {
+                const state = ytPlayer.getPlayerState();
+                if (state !== YT.PlayerState.PLAYING && state !== YT.PlayerState.BUFFERING) {
+                    ytPlayer.playVideo();
+                    userHasInteracted = true;
+                }
+            }
+        }
+        window.addEventListener('mousedown', tryPlayMusic);
+        window.addEventListener('keydown', tryPlayMusic);
+
+        function nextSong() {
+            currentSongIndex = (currentSongIndex + 1) % playlist.length;
+            if (ytPlayer) {
+                ytPlayer.loadVideoById(playlist[currentSongIndex]);
+                ytPlayer.setVolume(15);
+                isMusicPlaying = true;
+                setTimeout(updateSongTitle, 1000);
+            }
+        }
+        document.getElementById('music-next-btn').addEventListener('click', nextSong);
+
+        // --- 3. CONFIGURACIÓN THREE.JS ---
+        const canvas = document.getElementById('game-canvas');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0c2718);
+        scene.fog = new THREE.FogExp2(0x0c2718, 0.008);
+
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 0.1, 1000);
+        const camBasePos = { x: 0, y: 22, z: 32 };
+        camera.position.set(camBasePos.x, camBasePos.y, camBasePos.z);
+        camera.lookAt(0, 2, 0);
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
+        scene.add(ambientLight);
+        const dirLight = new THREE.DirectionalLight(0xfff3c4, 1.4);
+        dirLight.position.set(15, 35, 20);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+        const pointLight = new THREE.PointLight(0x10b981, 0.8, 50);
+        pointLight.position.set(0, 10, 0);
+        scene.add(pointLight);
+
+        const groundGeo = new THREE.PlaneGeometry(160, 160, 32, 32);
+        const groundMat = new THREE.MeshStandardMaterial({ color: 0x14402b, roughness: 0.8, metalness: 0.1 });
+        const ground = new THREE.Mesh(groundGeo, groundMat);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        const gridHelper = new THREE.GridHelper(160, 60, 0x34d399, 0x10b981);
+        gridHelper.position.y = 0.05;
+        gridHelper.material.opacity = 0.15;
+        gridHelper.material.transparent = true;
+        scene.add(gridHelper);
+
+        // --- SISTEMA DE ESCOPETA FPS ---
+        const shotgun = new THREE.Group();
+        const woodMat = new THREE.MeshStandardMaterial({ color: 0x4a2e15, roughness: 0.9 });
+        const metalMat = new THREE.MeshStandardMaterial({ color: 0x222222, metalness: 0.8, roughness: 0.3 });
+        const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.9, roughness: 0.2 });
+
+        const stock = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.5, 1.5), woodMat);
+        stock.position.set(0, -0.2, 0.8);
+        shotgun.add(stock);
+
+        const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.4, 1.2), darkMetalMat);
+        receiver.position.set(0, 0, -0.2);
+        shotgun.add(receiver);
+
+        const barrelGeo = new THREE.CylinderGeometry(0.12, 0.12, 2.8, 16);
+        barrelGeo.rotateX(Math.PI / 2);
+        
+        const barrelL = new THREE.Mesh(barrelGeo, metalMat);
+        barrelL.position.set(-0.13, 0.1, -1.8);
+        shotgun.add(barrelL);
+        const barrelR = new THREE.Mesh(barrelGeo, metalMat);
+        barrelR.position.set(0.13, 0.1, -1.8);
+        shotgun.add(barrelR);
+
+        const sight = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.1, 0.1), metalMat);
+        sight.position.set(0, 0.25, -3.1);
+        shotgun.add(sight);
+
+        const muzzleFlash = new THREE.PointLight(0xffaa00, 0, 15);
+        muzzleFlash.position.set(0, 0.1, -3.5);
+        shotgun.add(muzzleFlash);
+
+        shotgun.position.set(1.2, -1.5, -3); 
+        camera.add(shotgun);
+        scene.add(camera);
+        let recoilAnim = 0;
+
+        // Árboles Decorativos
+        function createTree3D() {
+            const group = new THREE.Group();
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 0.9 });
+            const leavesMat = new THREE.MeshStandardMaterial({ color: 0x1b5e20, roughness: 0.6 });
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.9, 3, 8), trunkMat);
+            trunk.position.y = 1.5;
+            group.add(trunk);
+            for (let i = 0; i < 3; i++) {
+                const leaves = new THREE.Mesh(new THREE.ConeGeometry(3 - i*0.6, 3.5, 7), leavesMat);
+                leaves.position.y = 3 + i * 1.8;
+                group.add(leaves);
+            }
+            return group;
+        }
+
+        for(let i=0; i<45; i++) {
+            const tree = createTree3D();
+            const angle = Math.random() * Math.PI * 2;
+            const radius = 28 + Math.random() * 30;
+            tree.position.set(Math.cos(angle)*radius, 0, Math.sin(angle)*radius);
+            scene.add(tree);
+        }
+
+        const bearsGroup = new THREE.Group();
+        scene.add(bearsGroup);
+
+        const particlesGeo = new THREE.BufferGeometry();
+        const particlesCount = 150;
+        const posArray = new Float32Array(particlesCount * 3);
+        for(let i=0; i<particlesCount*3; i++) { posArray[i] = (Math.random() - 0.5) * 80; }
+        particlesGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+        const particlesMat = new THREE.PointsMaterial({ size: 0.4, color: 0xfbbf24, transparent: true, opacity: 0.7 });
+        const particlesMesh = new THREE.Points(particlesGeo, particlesMat);
+        scene.add(particlesMesh);
+
+        // --- CONSTRUCTOR DE MODELOS DE OSOS 3D ---
+        function create3DBearMesh(type) {
+            const group = new THREE.Group();
+            const mainColor = type.color || 0x8B4513;
+            const mat = new THREE.MeshStandardMaterial({ color: mainColor, roughness: 0.6, metalness: 0.1, transparent: !!type.opacity, opacity: type.opacity || 1.0 });
+            const bellyMat = new THREE.MeshStandardMaterial({ color: type.isPanda ? 0xffffff : 0xd2b48c, roughness: 0.7 });
+            const snoutMat = new THREE.MeshStandardMaterial({ color: 0xf5deb3 });
+            const blackMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+
+            const body = new THREE.Mesh(new THREE.SphereGeometry(1.2, 16, 16), mat);
+            body.scale.set(1, 1.2, 0.9); body.position.y = 1.3; group.add(body);
+            const belly = new THREE.Mesh(new THREE.SphereGeometry(0.8, 12, 12), bellyMat);
+            belly.scale.set(0.9, 1, 0.5); belly.position.set(0, 1.2, 0.6); group.add(belly);
+            const head = new THREE.Mesh(new THREE.SphereGeometry(1.0, 16, 16), mat);
+            head.position.set(0, 2.7, 0); group.add(head);
+            const snout = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 12), snoutMat);
+            snout.position.set(0, 2.5, 0.8); snout.scale.set(1, 0.7, 0.9); group.add(snout);
+            const nose = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), blackMat);
+            nose.position.set(0, 2.65, 1.15); group.add(nose);
+            const eyeLeft = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), blackMat);
+            eyeLeft.position.set(-0.3, 2.8, 0.9);
+            const eyeRight = eyeLeft.clone(); eyeRight.position.x = 0.3;
+            group.add(eyeLeft); group.add(eyeRight);
+            const earGeo = new THREE.SphereGeometry(0.35, 12, 12);
+            const earLeft = new THREE.Mesh(earGeo, mat); earLeft.position.set(-0.75, 3.4, 0);
+            const earRight = earLeft.clone(); earRight.position.x = 0.75;
+            group.add(earLeft); group.add(earRight);
+            const pawGeo = new THREE.SphereGeometry(0.4, 12, 12);
+            const legLeft = new THREE.Mesh(pawGeo, mat); legLeft.position.set(-0.7, 0.4, 0.2);
+            const legRight = legLeft.clone(); legRight.position.x = 0.7;
+            group.add(legLeft); group.add(legRight);
+
+            if (type.hasBandana) {
+                const band = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.1, 8, 16), new THREE.MeshBasicMaterial({ color: 0xff0000 }));
+                band.rotation.x = Math.PI / 2; band.position.set(0, 2.2, 0); group.add(band);
+            }
+            if (type.hasHat) {
+                const hat = new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.8, 12), new THREE.MeshStandardMaterial({ color: 0x4b0082 }));
+                hat.position.set(0, 4.0, 0); group.add(hat);
+            }
+            if (type.hasCrown) {
+                const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.5, 0.5, 6), new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.8 }));
+                crown.position.set(0, 3.8, 0); group.add(crown);
+            }
+            if (type.hasWings) {
+                const wingMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+                const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.2, 1.8), wingMat);
+                wingL.position.set(-1.2, 2.0, -0.5); wingL.rotation.y = 0.4;
+                const wingR = wingL.clone(); wingR.position.x = 1.2; wingR.rotation.y = -0.4;
+                group.add(wingL); group.add(wingR);
+            }
+            if (type.hasHorns) {
+                const hornMat = new THREE.MeshStandardMaterial({ color: 0x000000 });
+                const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.8, 8), hornMat);
+                hornL.position.set(-0.5, 3.7, 0.2); hornL.rotation.z = -0.3;
+                const hornR = hornL.clone(); hornR.position.x = 0.5; hornR.rotation.z = 0.3;
+                group.add(hornL); group.add(hornR);
+            }
+
+            const scale = type.scale || 1.0;
+            group.scale.set(scale, scale, scale);
+            return group;
+        }
+
+        // --- SISTEMA DE EVENTOS ALEATORIOS ---
+        function triggerEvent(originPos) {
+            const rand = Math.random();
+            
+            // 1% Lluvia de Miel
+            if (rand < 0.01) {
+                const amount = 5000 * state.billLevel;
+                state.honey += amount;
+                sfx.playLevelUp();
+                createHoneyExplosion(originPos, 5.0, true);
+                showEventText("¡LLUVIA DE MIEL!", "text-amber-400 text-6xl");
+                createHTMLParticle(originPos, `+${amount}🍯 MEGA BONUS`, `text-amber-200 font-black text-3xl animate-bounce`);
+                animateNumber('honey-display');
+            } 
+            // 2% Fiebre del Oro (Special Wave)
+            else if (rand < 0.03) {
+                sfx.playBossAlarm();
+                showEventText("¡FIEBRE DEL ORO! (Miel x2)", "text-yellow-300 text-5xl");
+                state.honeyMult = 2.0;
+                
+                // Transforma a todos los osos actuales
+                state.bears.forEach(b => bearsGroup.remove(b.mesh));
+                state.bears = [];
+                for(let i=0; i< state.maxBears; i++) {
+                    const richBear = new Bear3D({ overrideType: bearCatalog.find(c => c.id === 'rich') });
+                    state.bears.push(richBear);
+                }
+                
+                setTimeout(() => { state.honeyMult = 1.0; showEventText("La fiebre terminó", "text-gray-400 text-3xl"); }, 10000);
+            }
+            // 5% Daño en Área
+            else if (rand < 0.08) {
+                showEventText("¡EXPLOSIÓN EN ÁREA!", "text-red-500 text-5xl");
+                triggerShake();
+                createHoneyExplosion(originPos, 2.0);
+                
+                // Dañar a todos los osos excepto al que murió
+                // Usamos un array temporal para evitar problemas modificando state.bears mientras iteramos
+                const bearsToHit = [...state.bears];
+                bearsToHit.forEach(b => {
+                    // Calculo de distancia superficial para aplicar el hit
+                    if (b.mesh.position.distanceTo(originPos) > 0.1) {
+                        const died = b.hit(state.clickDamage * 3, true); // Golpe crítico masivo en área
+                        if(died) state.bears = state.bears.filter(sb => sb !== b);
+                    }
+                });
+                updateUI();
+            }
+        }
+
+        function showEventText(text, classes) {
+            const el = document.createElement('div');
+            el.className = `event-text ${classes}`;
+            el.textContent = text;
+            document.body.appendChild(el);
+            setTimeout(() => el.remove(), 2500);
+        }
+
+        // --- CLASES DE ENEMIGOS ---
+        class Bear3D {
+            constructor(options = {}) {
+                if (options.overrideType) {
+                    this.type = options.overrideType;
+                } else {
+                    const available = bearCatalog.filter(b => b.quota <= state.billLevel);
+                    this.type = available[Math.floor(Math.random() * available.length)];
+                }
+                
+                this.hp = this.type.hp;
+                this.maxHp = this.type.hp;
+                
+                this.mesh = create3DBearMesh(this.type);
+                
+                this.mesh.position.x = (Math.random() - 0.5) * 36;
+                this.mesh.position.z = (Math.random() - 0.5) * 26 - 2;
+                this.angle = Math.random() * Math.PI * 2;
+                this.time = Math.random() * 100;
+                
+                this.mesh.traverse((child) => {
+                    if (child.isMesh) child.userData.parent = this;
+                });
+                bearsGroup.add(this.mesh);
+            }
+
+            update(dt) {
+                this.time += dt;
+                if (this.type.zigzag) this.angle += Math.sin(this.time * 5) * 0.2;
+                if (this.type.teleport && Math.random() < 0.005) {
+                    this.mesh.position.x = (Math.random() - 0.5) * 36;
+                    this.mesh.position.z = (Math.random() - 0.5) * 26 - 2;
+                    createHTMLParticle(this.mesh.position, "✨ Puf", "text-purple-300 text-sm");
+                }
+                this.mesh.position.x += Math.cos(this.angle) * this.type.speed * dt;
+                this.mesh.position.z += Math.sin(this.angle) * this.type.speed * dt;
+                this.mesh.rotation.y = -this.angle + Math.PI / 2;
+
+                if(this.mesh.position.x > 22) { this.mesh.position.x = 22; this.angle = Math.PI - this.angle; }
+                if(this.mesh.position.x < -22) { this.mesh.position.x = -22; this.angle = Math.PI - this.angle; }
+                if(this.mesh.position.z > 14) { this.mesh.position.z = 14; this.angle = -this.angle; }
+                if(this.mesh.position.z < -18) { this.mesh.position.z = -18; this.angle = -this.angle; }
+
+                this.mesh.position.y = Math.abs(Math.sin(this.time * this.type.speed * 1.5)) * 0.4;
+            }
+
+            hit(dmg, isCrit) {
+                this.hp -= dmg;
+                this.mesh.scale.multiplyScalar(1.2);
+                setTimeout(() => {
+                    if(!this.mesh) return;
+                    const scale = this.type.scale || 1.0;
+                    this.mesh.scale.set(scale, scale, scale);
+                }, 100);
+
+                if (this.hp <= 0) {
+                    this.die();
+                    return true;
+                }
+                return false;
+            }
+
+            die(skipEvents = false) {
+                const baseReward = this.type.reward;
+                const comboMult = 1 + (state.combo * 0.1);
+                // Aplicar multiplicador global de eventos
+                const finalReward = Math.floor(baseReward * comboMult * state.honeyMult);
+                
+                state.honey += finalReward;
+                sfx.playCoin();
+                
+                createHoneyExplosion(this.mesh.position, this.type.scale);
+                createHTMLParticle(this.mesh.position, `+${finalReward}🍯`, `text-amber-300 font-black text-2xl ${state.combo > 5 ? 'text-4xl animate-bounce' : ''}`);
+                
+                if (!skipEvents && !state.bossActive) {
+                    triggerEvent(this.mesh.position);
+                }
+                
+                bearsGroup.remove(this.mesh);
+                this.mesh.traverse((child) => { if (child.isMesh) child.geometry.dispose(); });
+            }
+        }
+
+        // --- SISTEMA DEL JEFE (Oso Recaudador) ---
+        class Boss3D {
+            constructor(level) {
+                this.hp = Math.floor(300 * Math.pow(1.5, level));
+                this.maxHp = this.hp;
+                this.drainRate = 10 * level; // Miel por segundo
+
+                const type = {
+                    color: 0x8B0000, scale: 3.5, hasCrown: true, hasHorns: true, hasWings: true 
+                };
+                
+                this.mesh = create3DBearMesh(type);
+                this.mesh.position.set(0, 0, -5);
+                this.angle = Math.random() * Math.PI * 2;
+                this.time = 0;
+                
+                this.mesh.traverse((child) => {
+                    if (child.isMesh) child.userData.parent = this;
+                });
+                
+                bearsGroup.add(this.mesh);
+                document.getElementById('boss-ui').classList.remove('hidden');
+                this.updateHPBar();
+            }
+
+            update(dt) {
+                this.time += dt;
+                
+                // Drenaje de miel
+                state.honey -= this.drainRate * dt;
+                if (state.honey < 0) state.honey = 0;
+                
+                // Movimiento lento y amenazante
+                this.angle += Math.sin(this.time * 0.5) * 0.05;
+                this.mesh.position.x += Math.cos(this.angle) * 1.5 * dt;
+                this.mesh.position.z += Math.sin(this.angle) * 1.5 * dt;
+                this.mesh.rotation.y = -this.angle + Math.PI / 2;
+                this.mesh.position.y = Math.abs(Math.sin(this.time * 2.0)) * 0.6;
+
+                // Rebote en bordes centro
+                if(this.mesh.position.x > 15) { this.mesh.position.x = 15; this.angle += Math.PI; }
+                if(this.mesh.position.x < -15) { this.mesh.position.x = -15; this.angle += Math.PI; }
+                if(this.mesh.position.z > 5) { this.mesh.position.z = 5; this.angle += Math.PI; }
+                if(this.mesh.position.z < -10) { this.mesh.position.z = -10; this.angle += Math.PI; }
+            }
+
+            updateHPBar() {
+                const pct = Math.max(0, (this.hp / this.maxHp) * 100);
+                document.getElementById('boss-hp-bar').style.width = `${pct}%`;
+            }
+
+            hit(dmg, isCrit) {
+                this.hp -= dmg;
+                this.mesh.scale.multiplyScalar(1.05);
+                setTimeout(() => { if(this.mesh) this.mesh.scale.set(3.5, 3.5, 3.5); }, 100);
+                
+                this.updateHPBar();
+
+                if (this.hp <= 0) {
+                    this.die();
+                    return true;
+                }
+                return false;
+            }
+
+            die() {
+                const reward = 10000 * state.billLevel;
+                state.honey += reward;
+                
+                sfx.playLevelUp();
+                createHoneyExplosion(this.mesh.position, 8.0, true);
+                showEventText("¡RECAUDADOR DERROTADO!", "text-emerald-400 text-5xl");
+                createHTMLParticle(this.mesh.position, `+${reward}🍯 BOTÍN DEL JEFE`, `text-amber-200 font-black text-4xl animate-bounce`);
+                
+                bearsGroup.remove(this.mesh);
+                this.mesh.traverse((child) => { if (child.isMesh) child.geometry.dispose(); });
+                
+                // Restaurar estado normal
+                state.bossActive = false;
+                state.boss = null;
+                document.getElementById('boss-ui').classList.add('hidden');
+                document.body.classList.remove('boss-shake');
+            }
+        }
+
+        function spawnBoss() {
+            state.bossActive = true;
+            sfx.playBossAlarm();
+            
+            // Espantar a todos los osos normales
+            state.bears.forEach(b => {
+                createHTMLParticle(b.mesh.position, "¡Huye!", "text-white text-sm");
+                bearsGroup.remove(b.mesh);
+            });
+            state.bears = [];
+            
+            showEventText("¡EL OSO RECAUDADOR HA LLEGADO!", "text-red-600 text-6xl");
+            document.body.classList.add('boss-shake');
+            
+            setTimeout(() => {
+                state.boss = new Boss3D(state.billLevel);
+            }, 2000); // 2 segundos de suspenso
+        }
+
+
+        // --- 4. SISTEMA DE INTERACCIÓN Y PLEGADO ---
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let mouseX = 0, mouseY = 0;
+
+        window.addEventListener('mousemove', (e) => {
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            mouseX = (e.clientX / window.innerWidth) - 0.5;
+            mouseY = (e.clientY / window.innerHeight) - 0.5;
+        });
+
+        const leftPanel = document.getElementById('left-panel');
+        const leftContent = document.getElementById('left-panel-content');
+        const toggleLeftBtn = document.getElementById('toggle-left-btn');
+
+        toggleLeftBtn.addEventListener('click', () => {
+            if (leftContent.classList.contains('hidden')) {
+                leftContent.classList.remove('hidden'); leftPanel.classList.remove('panel-collapsed'); toggleLeftBtn.textContent = "📐 Plegar";
+            } else {
+                leftContent.classList.add('hidden'); leftPanel.classList.add('panel-collapsed'); toggleLeftBtn.textContent = "📖 Desplegar";
+            }
+        });
+
+        const rightPanel = document.getElementById('right-panel');
+        const upgradesCont = document.getElementById('upgrades-container');
+        const toggleRightBtn = document.getElementById('toggle-right-btn');
+
+        toggleRightBtn.addEventListener('click', () => {
+            if (upgradesCont.classList.contains('hidden')) {
+                upgradesCont.classList.remove('hidden'); rightPanel.classList.remove('panel-collapsed'); toggleRightBtn.textContent = "📐 Plegar";
+            } else {
+                upgradesCont.classList.add('hidden'); rightPanel.classList.add('panel-collapsed'); toggleRightBtn.textContent = "🛠️ Abrir";
+            }
+        });
+
+        canvas.addEventListener('mousedown', (e) => {
+            sfx.init();
+            if (state.isTired) return;
+            if (e.target !== canvas) return;
+
+            const cost = Math.max(2, state.clickCost);
+            if (state.stamina < cost) { exhaust(); return; }
+
+            state.stamina -= cost;
+            recoilAnim = 1.0; 
+            muzzleFlash.intensity = 8;
+            setTimeout(() => { muzzleFlash.intensity = 0; }, 60);
+
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(bearsGroup.children, true);
+
+            if (intersects.length > 0) {
+                state.combo++;
+                state.comboTimer = 2.0 + (state.upgrades.comboKeep.level * 0.5);
+                
+                const meshHit = intersects[0].object;
+                const target = meshHit.userData.parent;
+                
+                if (!target) return;
+
+                let isCrit = Math.random() < state.critChance;
+                let dmg = state.clickDamage;
+                if (isCrit) {
+                    dmg = Math.round(dmg * state.critMult);
+                    sfx.playCrit();
+                    triggerShake();
+                } else {
+                    sfx.playHit();
+                }
+
+                createHTMLParticle(target.mesh.position, `-${dmg}`, isCrit ? 'text-red-400 text-3xl font-black' : 'text-white text-xl font-bold');
+                
+                const died = target.hit(dmg, isCrit);
+                
+                // Si es un oso normal y murió, removerlo de la lista
+                if (died && target !== state.boss) {
+                    state.bears = state.bears.filter(b => b !== target);
+                }
+                
+                updateUI();
+                animateNumber('honey-display');
+            } else {
+                state.combo = 0;
+                sfx.playMiss();
+                const pos = new THREE.Vector3(mouse.x, mouse.y, 0.5).unproject(camera);
+                createHTMLParticle(pos, "Fallo", "text-gray-400 text-sm", true);
+                updateUI();
+            }
+        });
+
+        const overlayContainer = document.getElementById('overlay-container');
+        function createHTMLParticle(worldPos, text, classes, isScreenSpace = false) {
+            const el = document.createElement('div');
+            el.className = `damage-text ${classes}`;
+            el.textContent = text;
+            
+            let x, y;
+            if (isScreenSpace) {
+                x = (worldPos.x * .5 + .5) * window.innerWidth;
+                y = (worldPos.y * -.5 + .5) * window.innerHeight;
+            } else {
+                const tempV = worldPos.clone();
+                tempV.project(camera);
+                x = (tempV.x * .5 + .5) * window.innerWidth;
+                y = (tempV.y * -.5 + .5) * window.innerHeight;
+            }
+
+            el.style.left = `${x}px`; el.style.top = `${y}px`;
+            overlayContainer.appendChild(el);
+            setTimeout(() => el.remove(), 800);
+        }
+
+        function triggerShake() {
+            document.body.classList.remove('screen-shake');
+            void document.body.offsetWidth;
+            document.body.classList.add('screen-shake');
+        }
+
+        function exhaust() {
+            if(state.isTired) return;
+            state.isTired = true; state.combo = 0; sfx.playMiss();
+            document.getElementById('stamina-bar').className = "bg-gradient-to-r from-red-500 to-red-700 h-full rounded-full transition-all duration-75";
+            document.getElementById('tired-warning').classList.remove('hidden');
+            canvas.classList.add('tired-overlay');
+        }
+
+        function recover() {
+            if(!state.isTired) return;
+            state.isTired = false;
+            document.getElementById('stamina-bar').className = "bg-gradient-to-r from-cyan-400 to-blue-600 h-full rounded-full transition-all duration-75 shadow-[0_0_10px_rgba(56,189,248,0.5)]";
+            document.getElementById('tired-warning').classList.add('hidden');
+            canvas.classList.remove('tired-overlay');
+        }
+
+        // --- EL BÚHO ---
+        const owlModal = document.getElementById('owl-modal');
+        const owlContent = document.getElementById('owl-modal-content');
+        
+        document.getElementById('open-owl-btn').addEventListener('click', () => {
+            sfx.init();
+            document.getElementById('bet-25').textContent = Math.floor(state.honey * 0.25);
+            document.getElementById('bet-50').textContent = Math.floor(state.honey * 0.50);
+            document.getElementById('bet-100').textContent = Math.floor(state.honey);
+            owlModal.classList.remove('hidden');
+            setTimeout(() => { owlModal.classList.remove('opacity-0'); owlContent.classList.remove('scale-90'); }, 10);
+        });
+
+        document.getElementById('close-owl-btn').addEventListener('click', () => {
+            owlModal.classList.add('opacity-0'); owlContent.classList.add('scale-90');
+            setTimeout(() => owlModal.classList.add('hidden'), 300);
+        });
+
+        window.gamble = function(percent) {
+            const bet = Math.floor(state.honey * percent);
+            if (bet <= 0) return;
+            if (Math.random() >= 0.5) {
+                state.honey += bet; sfx.playGamble(true); triggerShake();
+            } else {
+                state.honey -= bet; sfx.playGamble(false);
+            }
+            document.getElementById('close-owl-btn').click();
+            updateUI(); animateNumber('honey-display');
+        };
+
+        // --- MEJORAS ---
+        function initUpgrades() {
+            const cont = document.getElementById('upgrades-container');
+            cont.innerHTML = '';
+            for (let key in state.upgrades) {
+                const u = state.upgrades[key];
+                const btn = document.createElement('button');
+                btn.id = `upg-${key}`;
+                btn.className = `w-full text-left p-2.5 rounded-xl border-2 transition-all flex flex-col gap-1 shadow-md relative overflow-hidden group bg-emerald-900/60 border-emerald-600/50 hover:bg-emerald-700 active:scale-95`;
+                btn.innerHTML = `
+                    <div class="flex justify-between items-center font-black text-xs">
+                        <span class="flex items-center gap-2"><span class="text-lg">${u.icon}</span> <span class="text-emerald-100">${u.name}</span><span id="upg-lvl-${key}" class="text-[10px] bg-black/50 text-emerald-300 px-1.5 py-0.5 rounded">Lv.${u.level}</span></span>
+                        <span id="upg-cost-${key}" class="text-amber-300 font-extrabold text-xs bg-black/40 px-2 py-0.5 rounded-lg">${Math.floor(u.cost)} 🍯</span>
+                    </div>
+                    <div class="text-[10px] text-emerald-200/80 leading-tight">${u.desc}</div>
+                `;
+                btn.onclick = () => buyUpgrade(key);
+                cont.appendChild(btn);
+            }
+        }
+
+        function buyUpgrade(key) {
+            sfx.init();
+            const u = state.upgrades[key];
+            if (state.honey >= u.cost) {
+                state.honey -= Math.floor(u.cost);
+                u.level++;
+                u.cost = u.cost * u.costMult;
+                sfx.playLevelUp();
+                
+                if (key === 'damage') state.clickDamage += 2;
+                if (key === 'crit') state.critChance += 0.05;
+                if (key === 'staminaMax') { state.maxStamina += 30; state.stamina = state.maxStamina; }
+                if (key === 'staminaRegen') state.staminaRegen += 15;
+                if (key === 'staminaEfficiency') state.clickCost = Math.max(2, state.clickCost - 1);
+                if (key === 'spawnRate') state.spawnRateMult *= 1.2;
+                if (key === 'maxBears') state.maxBears += 2;
+
+                updateUI(); animateNumber('honey-display');
+            }
+        }
+
+        function animateNumber(id) {
+            const el = document.getElementById(id);
+            el.classList.remove('pop-anim'); void el.offsetWidth; el.classList.add('pop-anim');
+        }
+
+        // --- SISTEMA DE FACTURA ---
+        document.getElementById('pay-bill-btn').addEventListener('click', () => {
+            sfx.init();
+            if (state.honey >= state.billCost) {
+                state.honey -= state.billCost;
+                state.billLevel++;
+                state.billCost = Math.floor(state.billCost * 2.5);
+                state.billTimer = state.billTimerMax;
+                sfx.playLevelUp();
+                triggerShake();
+                updateUI();
+                animateNumber('honey-display');
+                
+                // Comprobar Boss cada 3 niveles
+                if (state.billLevel > 1 && (state.billLevel - 1) % 3 === 0) {
+                    spawnBoss();
+                }
+            }
+        });
+
+        function punish() {
+            state.honey = Math.floor(state.honey * 0.5);
+            state.billTimer = state.billTimerMax;
+            state.combo = 0; sfx.playMiss(); triggerShake();
+            const cont = document.getElementById('bill-container');
+            cont.classList.add('bg-red-600');
+            setTimeout(() => cont.classList.remove('bg-red-600'), 500);
+            updateUI();
+        }
+
+        // --- ACTUALIZACIÓN DE UI ---
+        function updateUI() {
+            document.getElementById('honey-display').textContent = Math.floor(state.honey);
+            document.getElementById('combo-display').textContent = `x${(1 + state.combo*0.1).toFixed(1)}`;
+            document.getElementById('combo-bar').style.width = `${Math.min(100, state.combo * 5)}%`;
+            
+            document.getElementById('stamina-text').textContent = `${Math.floor(state.stamina)}/${state.maxStamina}`;
+            document.getElementById('stamina-bar').style.width = `${Math.max(0, (state.stamina/state.maxStamina)*100)}%`;
+            
+            document.getElementById('quota-level-display').textContent = state.billLevel;
+            document.getElementById('bill-cost').textContent = `${state.billCost} 🍯`;
+            
+            document.getElementById('bears-count').textContent = state.bossActive ? "⚠️ RECAUDADOR" : `${state.bears.length}/${state.maxBears}`;
+            document.getElementById('damage-display').textContent = state.clickDamage;
+
+            const payBtn = document.getElementById('pay-bill-btn');
+            payBtn.disabled = state.honey < state.billCost;
+            payBtn.className = payBtn.disabled 
+                ? "w-full bg-gray-800 text-gray-500 font-black py-2.5 px-4 rounded-xl opacity-50 cursor-not-allowed text-sm"
+                : "w-full bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-black font-black py-2.5 px-4 rounded-xl shadow-[0_4px_0_#92400e] active:shadow-[0_0px_0_#92400e] active:translate-y-1 transition-all animate-pulse text-sm";
+
+            for (let key in state.upgrades) {
+                const u = state.upgrades[key];
+                const btn = document.getElementById(`upg-${key}`);
+                if (btn) {
+                    document.getElementById(`upg-lvl-${key}`).textContent = `Lv.${u.level}`;
+                    document.getElementById(`upg-cost-${key}`).textContent = `${Math.floor(u.cost)} 🍯`;
+                    if (state.honey >= u.cost) {
+                        btn.classList.remove('opacity-50', 'grayscale'); btn.classList.add('border-emerald-400');
+                    } else {
+                        btn.classList.add('opacity-50', 'grayscale'); btn.classList.remove('border-emerald-400');
+                    }
+                }
+            }
+        }
+
+        document.getElementById('sound-btn').addEventListener('click', (e) => {
+            sfx.init(); sfx.enabled = !sfx.enabled;
+            e.target.textContent = sfx.enabled ? "🔊 ON" : "🔇 OFF";
+            e.target.classList.toggle('bg-red-900', !sfx.enabled);
+        });
+
+        // --- BUCLE PRINCIPAL (Game Loop) ---
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.1);
+
+            // 1. Energía
+            if (state.stamina < state.maxStamina) {
+                state.stamina += state.staminaRegen * dt;
+                if(state.stamina > state.maxStamina) state.stamina = state.maxStamina;
+            }
+            if (state.isTired && state.stamina > state.maxStamina * 0.5) recover();
+
+            // 2. Combo
+            if (state.combo > 0) {
+                state.comboTimer -= dt;
+                if (state.comboTimer <= 0) { state.combo = 0; updateUI(); }
+            }
+
+            // 3. Cuota
+            state.billTimer -= dt;
+            if (state.billTimer <= 0) punish();
+            
+            const mins = Math.floor(state.billTimer / 60);
+            const secs = Math.floor(state.billTimer % 60);
+            document.getElementById('bill-timer').textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+            document.getElementById('bill-progress').style.width = `${Math.max(0, (state.billTimer/state.billTimerMax)*100)}%`;
+            
+            const billCont = document.getElementById('bill-container');
+            if (state.billTimer < 30) billCont.classList.add('urgent-bill');
+            else billCont.classList.remove('urgent-bill');
+
+            // 4. Osos y Jefe
+            if (state.bossActive) {
+                if (state.boss) state.boss.update(dt);
+                // Si el jefe drena miel, actualiza UI text (optimizando que no sea tan pesado)
+                if(Math.floor(state.time * 10) % 2 === 0) { document.getElementById('honey-display').textContent = Math.floor(state.honey); }
+            } else {
+                const currentDelay = 2.0 / state.spawnRateMult;
+                state.lastSpawnTime += dt;
+                if (state.lastSpawnTime > currentDelay && state.bears.length < state.maxBears) {
+                    state.bears.push(new Bear3D());
+                    state.lastSpawnTime = 0;
+                    updateUI();
+                }
+                state.bears.forEach(bear => bear.update(dt));
+            }
+
+            // 5. Partículas de Miel (Explosiones)
+            for(let i = activeHoneyDrops.length - 1; i >= 0; i--) {
+                const drop = activeHoneyDrops[i];
+                drop.life -= dt * 1.5;
+                drop.vy -= 40 * dt; // Gravedad
+                
+                drop.mesh.position.x += drop.vx * dt;
+                drop.mesh.position.y += drop.vy * dt;
+                drop.mesh.position.z += drop.vz * dt;
+                
+                if (drop.life < 0.3) {
+                    const s = Math.max(0.01, drop.life / 0.3);
+                    drop.mesh.scale.set(s, s, s);
+                }
+                if(drop.life <= 0 || drop.mesh.position.y < -1) {
+                    scene.remove(drop.mesh); activeHoneyDrops.splice(i, 1);
+                }
+            }
+
+            particlesMesh.rotation.y += dt * 0.05;
+            
+            // Paralaje
+            camera.position.x += (camBasePos.x + mouseX * 8 - camera.position.x) * 0.05;
+            camera.position.z += (camBasePos.z + mouseY * 8 - camera.position.z) * 0.05;
+            camera.lookAt(0,2,0);
+
+            // Escopeta FPS
+            recoilAnim += (0 - recoilAnim) * 0.15;
+            const bobY = Math.sin(clock.elapsedTime * 2.5) * 0.03;
+            const bobX = Math.cos(clock.elapsedTime * 1.5) * 0.02;
+            shotgun.position.z = -3 + (recoilAnim * 1.5);
+            shotgun.position.y = -1.2 + bobY + (recoilAnim * 0.5);
+            shotgun.position.x = 1.2 + bobX;
+            shotgun.rotation.x = recoilAnim * 0.3;
+
+            renderer.render(scene, camera);
+            state.time = clock.elapsedTime; // Guardar tiempo global
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        initUpgrades(); updateUI(); animate();
+    </script>
+</body>
+</html>
